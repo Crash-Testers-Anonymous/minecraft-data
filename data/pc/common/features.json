@@ -16,6 +16,14 @@
     ]
   },
   {
+    "name": "addEntityMotionPacket",
+    "description": "add_entity_motion adds an impulse to an entity's velocity; the explosion packet no longer carries the player knockback",
+    "versions": [
+      "26.4",
+      "latest"
+    ]
+  },
+  {
     "name": "allEntityEquipmentInOne",
     "description": "entity equipment packet contains all equipment slots instead of just one",
     "versions": [
@@ -721,6 +729,14 @@
     ]
   },
   {
+    "name": "loginConnectionOptions",
+    "description": "login uses an X25519 key exchange (encryption_begin carries a salt and an X.509 X25519 key, the client answers with its key and an HMAC-SHA256 digest), and compression/encryption switch on through success.options and apply_options/options_applied instead of immediately",
+    "versions": [
+      "26.4",
+      "latest"
+    ]
+  },
+  {
     "name": "mcDataHasEntityMetadata",
     "description": "Entity Metadata is defined in mcdata",
     "versions": [
@@ -869,6 +885,14 @@
     "versions": [
       "1.8",
       "1.12.2"
+    ]
+  },
+  {
+    "name": "playerActionHasCancelUseItem",
+    "description": "block_dig status: CANCEL_USE_ITEM was inserted before SWAP_ITEM_WITH_OFFHAND, shifting swap and stab up by one",
+    "versions": [
+      "26.4",
+      "latest"
     ]
   },
   {
