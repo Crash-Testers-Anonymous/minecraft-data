@@ -1,4 +1,4 @@
-!version: 26.3
+!version: 26.4
 !StartDocs: true
 
 ^types:
@@ -21,6 +21,9 @@
    UUID: native
    option: native
    entityMetadataLoop: native
+   entityDelta: native
+   # 26.4: entityDelta whose stepped variant starts with a startImmediately bool
+   entityDeltaV2: native
    topBitSetTerminatedArray: native
    bitfield: native
    bitflags: native
@@ -106,12 +109,15 @@
       - blocks_attacks
       - piercing_weapon
       - kinetic_weapon
-      - swing_animation
+      - attack_animation
+      - interact_animation
       - additional_trade_cost
+      - block_transformer
+      - villager_food
+      - dispense_behavior
       - stored_enchantments
       - dye
       - dyed_color
-      - map_color
       - map_id
       - map_decorations
       - map_post_processing
@@ -148,6 +154,10 @@
       - lock
       - container_loot
       - break_sound
+      - compostable
+      - cooking_fuel
+      - brewing_fuel
+      - mob_visibility
       - villager/variant
       - wolf/variant
       - wolf/sound_variant
@@ -177,6 +187,11 @@
       - cat/collar
       - sheep/color
       - shulker/color
+      - provides_pottery_pattern
+      - sign_text_front
+      - sign_text_back
+      - waxed
+      - cushion/color
 
    # Instead of sending NBT for items over the network, Minecraft since 1.20.5 sends a
    # list of components that make up the item. This saves bandwidth by not encoding tag names.
@@ -209,7 +224,7 @@
          - uncommon
          - rare
          - epic
-         if enchantments or stored_enchantments:
+         if enchantments:
             enchantments: []varint
                id: varint
                level: varint
@@ -248,28 +263,15 @@
             strings: string[]varint
             colors: i32[]varint
          if tooltip_display:
+            # 26.4
+            splitLines: bool
             hideTooltip: bool
             hiddenComponents: varint[]varint
          if repair_cost: varint
          if creative_slot_lock: void
          if enchantment_glint_override: bool
          if intangible_projectile: anonymousNbt
-         if blocks_attacks:
-            blockDelaySeconds: f32
-            disableCooldownScale: f32
-            damageReductions: []varint
-               horizontalBlockingAngle: f32
-               type?: IDSet
-               base: f32
-               factor: f32
-            itemDamage:
-               threshold: f32
-               base: f32
-               factor: f32
-            bypassedBy?: string
-            blockSound?: ItemSoundHolder
-            disableSound?: ItemSoundHolder
-         if food: 
+         if food:
             nutrition: varint
             # How much saturation will be given after consuming the item.
             saturationModifier: f32
@@ -289,7 +291,8 @@
             - toot_horn
             - brush
             - bundle
-            sound: ItemSoundHolder
+            # 26.4: optional (no sound)
+            sound?: ItemSoundHolder
             makes_particles: bool
             effects: ItemConsumeEffect[]varint
          if use_remainder: ItemStackTemplate
@@ -330,7 +333,8 @@
             - head
             - body
             - saddle
-            sound: ItemSoundHolder
+            # 26.4: equip and shearing sounds are optional
+            sound?: ItemSoundHolder
             model?: string
             cameraOverlay?: string
             allowedEntities?: IDSet
@@ -339,13 +343,28 @@
             damageable: bool
             equipOnInteract: bool
             shearable: bool
-            shearingSound: ItemSoundHolder
+            shearingSound?: ItemSoundHolder
          if repairable:
             items: IDSet
          if glider: void
          if tooltip_style: string
          if death_protection:
             effects: ItemConsumeEffect[]varint
+         if blocks_attacks:
+            blockDelaySeconds: f32
+            disableCooldownScale: f32
+            damageReductions: []varint
+               horizontalBlockingAngle: f32
+               type?: IDSet
+               base: f32
+               factor: f32
+            itemDamage:
+               threshold: f32
+               base: f32
+               factor: f32
+            bypassedBy?: string
+            blockSound?: ItemSoundHolder
+            disableSound?: ItemSoundHolder
          if piercing_weapon:
             dealsKnockback: bool
             dismounts: bool
@@ -361,20 +380,42 @@
             damageMultiplier: f32
             sound?: ItemSoundHolder
             hitSound?: ItemSoundHolder
-         if swing_animation:
+         if attack_animation:
+            type: varint =>
+               - none
+               - whack
+               - stab
+            duration: varint
+         if interact_animation:
             type: varint =>
                - none
                - whack
                - stab
             duration: varint
          if additional_trade_cost: varint
+         if villager_food:
+            value: varint
+         # 26.4: persistent only (no stream codec), so it travels as NBT
+         if dispense_behavior: anonymousNbt
+         if block_transformer: varint
+         if compostable:
+            layers: ContextProviderHolder
+         if cooking_fuel:
+            burnTime: ContextProviderHolder
+            speedMultiplier: ContextProviderHolder
+         if brewing_fuel:
+            uses: ContextProviderHolder
+            speedMultiplier: ContextProviderHolder
+         if provides_pottery_pattern: varint
+         if stored_enchantments:
+            enchantments: []varint
+               id: varint
+               level: varint
          if dye: DyeColor
          if dyed_color: i32
-         if map_color: i32
          if map_id: varint
          if map_decorations: anonymousNbt
          if map_post_processing: varint
-         if potion_duration_scale: f32
          if charged_projectiles:
             projectiles: ItemStackTemplate[]varint
          if bundle_contents:
@@ -386,6 +427,7 @@
             customColor?: i32
             customEffects: ItemPotionEffect[]varint
             customName?: string
+         if potion_duration_scale: f32
          if suspicious_stew_effects:
             effects: []varint
                # The ID of the effect in the potion effect type registry.
@@ -406,10 +448,13 @@
             material: ["registryEntryHolder", { "baseName": "materialId", "otherwise": { "name": "data", "type": "ArmorTrimMaterial" } }]
             pattern: ["registryEntryHolder", { "baseName": "patternId", "otherwise": { "name": "data", "type": "ArmorTrimPattern" } }]
          if debug_stick_state: anonymousNbt
-         if entity_data or block_entity_data:
+         if entity_data:
             type: varint
             data: anonymousNbt
          if bucket_entity_data: anonymousNbt
+         if block_entity_data:
+            type: varint
+            data: anonymousNbt
          if instrument:
             hasHolder: bool
             data: hasHolder ?
@@ -443,8 +488,10 @@
             layers: BannerPatternLayer[]varint
          if base_color: DyeColor
          if pot_decorations:
-            # The ID of the items in the item registry.
-            decorations: varint[]varint
+            back?: ItemStackTemplate
+            left?: ItemStackTemplate
+            right?: ItemStackTemplate
+            front?: ItemStackTemplate
          if container:
             contents: ["array", { "countType": "varint", "type": ["option", "ItemStackTemplate"] }]
          if block_state:
@@ -461,6 +508,9 @@
          if lock: anonymousNbt
          if container_loot: anonymousNbt
          if break_sound: ItemSoundHolder
+         if mob_visibility:
+            entities: IDSet
+            multiplier: f32
          if villager/variant: varint
          if wolf/variant: varint
          if wolf/sound_variant: varint
@@ -490,13 +540,31 @@
          if cat/collar: DyeColor
          if sheep/color: DyeColor
          if shulker/color: DyeColor
- 
+         if sign_text_front:
+            messages: ["array", { "count": 4, "type": "anonymousNbt" }]
+            filteredMessages: ["array", { "count": 4, "type": "anonymousNbt" }]
+            color: varint
+            hasGlowingText: bool
+         if sign_text_back:
+            messages: ["array", { "count": 4, "type": "anonymousNbt" }]
+            filteredMessages: ["array", { "count": 4, "type": "anonymousNbt" }]
+            color: varint
+            hasGlowingText: bool
+         if waxed: void
+         if cushion/color: varint
+
    ItemSoundEvent:
       soundName: string
       fixedRange?: f32
    ItemSoundHolder: ["registryEntryHolder", {
       "baseName": "soundId",
       "otherwise": { name: "data", type: "ItemSoundEvent" }
+   }]
+   # 26.3 context_int_provider / context_float_provider references (e.g. minecraft:cooking/time_boats):
+   # a registry holder whose "inline" (id 0) form is the provider's resource key. Seen on the wire from a vanilla 26.3 server.
+   ContextProviderHolder: ["registryEntryHolder", {
+      "baseName": "id",
+      "otherwise": { name: "key", type: "string" }
    }]
 
    ItemFireworkExplosion:
@@ -534,8 +602,8 @@
          if true:
             exactValue: string
          if false:
-            minValue: string
-            maxValue: string
+            minValue?: string
+            maxValue?: string
 
    ExactComponentMatcher: SlotComponent[]varint
 
@@ -826,6 +894,8 @@
                if EntityPaths: # DebugSubscriptionDataPathInfo
                   path: Path
                   maxNodeDistance: f32
+                  # 26.4
+                  stuckCountdown: varint
                if EntityBlockIntersections: # DebugSubscriptionDataEntityBlockIntersection
                   id: varint
                if BeeHives: # DebugSubscriptionDataHiveInfo
@@ -885,6 +955,8 @@
          if EntityPaths: # DebugSubscriptionDataPathInfo
             path: Path
             maxNodeDistance: f32
+            # 26.4
+            stuckCountdown: varint
          if EntityBlockIntersections: # DebugSubscriptionDataEntityBlockIntersection
             id: varint
          if BeeHives: # DebugSubscriptionDataHiveInfo
@@ -944,6 +1016,7 @@
          - entity_effect
          - explosion_emitter
          - explosion
+         - freezing
          - gust
          - small_gust
          - gust_emitter_large
@@ -956,6 +1029,9 @@
          - infested
          - cherry_leaves
          - pale_oak_leaves
+         - red_poplar_leaves
+         - orange_poplar_leaves
+         - yellow_poplar_leaves
          - tinted_leaves
          - sculk_soul
          - sculk_charge
@@ -974,7 +1050,6 @@
          - reset_mob_growth
          - item_slime
          - item_cobweb
-         - item_snowball
          - large_smoke
          - lava
          - mycelium
@@ -1054,6 +1129,10 @@
       ## If you want to see all the serializers try regexp searching "StreamCodec.*Particle"
       data: type ?
          if block or block_marker or falling_dust or dust_pillar or block_crumble: varint
+         if geyser: i32
+         if geyser_base or geyser_poof or geyser_plume:
+            waterBlocks: i32
+            burstImpulseBase: f32
          if dust:
             color: i32
             scale: f32
@@ -1087,11 +1166,11 @@
             color: i32
             power: f32
          if flash: i32
-         if geyser or geyser_plume:
-            waterBlocks: i32
-         if geyser_base or geyser_poof:
-            waterBlocks: i32
-            burstImpulseBase: f32
+         # 26.4: WaterCurrentDownParticleOptions / BubbleColumnUpParticleOptions
+         if current_down:
+            radius: f32
+         if bubble_column_up:
+            popChance: f32
    ingredient: Slot[]varint
    position: [
       "bitfield",
@@ -1154,7 +1233,7 @@
       - block_pos
       - optional_block_pos
       - direction
-      - optional_uuid
+      - optional_living_entity_reference
       - block_state
       - optional_block_state
       - particle
@@ -1184,6 +1263,7 @@
       - quaternion
       - resolvable_profile
       - humanoid_arm
+      - dye_color
       value: type ?
          if byte: i8
          if int: varint
@@ -1201,7 +1281,7 @@
          if block_pos: position
          if optional_block_pos: ["option", "position"]
          if direction: varint
-         if optional_uuid: ["option", "UUID"]
+         if optional_living_entity_reference: ["option", "UUID"]
          if block_state: varint
          if optional_block_state: optvarint
          if particle: Particle
@@ -1239,6 +1319,7 @@
          if humanoid_arm: varint =>
             - left
             - right
+         if dye_color: varint
    EntityMetadataPaintingVariant:
       width: i32
       height: i32
@@ -1365,94 +1446,82 @@
             name: string
          if 2:
             name: string
+            # 26.4: SerializableArgumentTypes, the command_argument_type registry in id order
             parser: varint =>
-            - brigadier:bool
-            - brigadier:float
-            - brigadier:double
-            - brigadier:integer
-            - brigadier:long
-            - brigadier:string
-            - minecraft:entity
-            - minecraft:game_profile
+            - minecraft:angle
             - minecraft:block_pos
-            - minecraft:column_pos
-            - minecraft:vec3
-            - minecraft:vec2
-            - minecraft:block_state
             - minecraft:block_predicate
-            - minecraft:item_stack
-            - minecraft:item_predicate
-            - minecraft:color
-            - minecraft:hex_color # 1.21.6
+            - minecraft:block_state
+            - minecraft:bool
+            - minecraft:column_pos
             - minecraft:component
-            - minecraft:style
+            - minecraft:context_float_provider
+            - minecraft:context_int_provider
+            - minecraft:dialog
+            - minecraft:dimension
+            - minecraft:double
+            - minecraft:entity
+            - minecraft:entity_anchor
+            - minecraft:feature
+            - minecraft:float
+            - minecraft:float_range
+            - minecraft:function
+            - minecraft:game_profile
+            - minecraft:gamemode
+            - minecraft:greedy_string
+            - minecraft:heightmap
+            - minecraft:hex_color
+            - minecraft:int_range
+            - minecraft:integer
+            - minecraft:item_predicate
+            - minecraft:item_slot
+            - minecraft:item_slots
+            - minecraft:item_stack
+            - minecraft:long
+            - minecraft:loot_modifier
+            - minecraft:loot_predicate
+            - minecraft:loot_table
             - minecraft:message
-            - minecraft:nbt
-            - minecraft:nbt_tag
+            - minecraft:nbt_compound_tag
             - minecraft:nbt_path
+            - minecraft:nbt_tag
             - minecraft:objective
             - minecraft:objective_criteria
             - minecraft:operation
             - minecraft:particle
-            - minecraft:angle
+            - minecraft:pattern
+            - minecraft:quoted_string
+            - minecraft:resource
+            - minecraft:resource_location
+            - minecraft:resource_or_tag
+            - minecraft:resource_selector
             - minecraft:rotation
-            - minecraft:scoreboard_slot
             - minecraft:score_holder
+            - minecraft:scoreboard_slot
+            - minecraft:slot_source
+            - minecraft:style
+            - minecraft:swing_animation
             - minecraft:swizzle
             - minecraft:team
-            - minecraft:item_slot
-            - minecraft:item_slots # 1.20.5
-            - minecraft:resource_location
-            - minecraft:function
-            - minecraft:entity_anchor
-            - minecraft:int_range
-            - minecraft:float_range
-            - minecraft:dimension
-            - minecraft:gamemode
-            - minecraft:time
-            - minecraft:resource_or_tag
-            - minecraft:resource_or_tag_key
-            - minecraft:resource
-            - minecraft:resource_key
-            - minecraft:resource_selector
+            - minecraft:team_color
             - minecraft:template_mirror
             - minecraft:template_rotation
-            - minecraft:heightmap
-            - minecraft:loot_table # 1.20.5
-            - minecraft:loot_predicate # 1.20.5
-            - minecraft:loot_modifier # 1.20.5
-            - minecraft:dialog # 1.21.6
+            - minecraft:time
             - minecraft:uuid
+            - minecraft:vec2
+            - minecraft:vec3
+            - minecraft:word
             properties: parser ?
-               if brigadier:bool: void
-               if brigadier:float:
-                  flags: [
-                     "bitfield",
-                     [
-                        {
-                           "name": "unused",
-                           "size": 6,
-                           "signed": false
-                        },
-                        {
-                           "name": "max_present",
-                           "size": 1,
-                           "signed": false
-                        },
-                        {
-                           "name": "min_present",
-                           "size": 1,
-                           "signed": false
-                        }
-                     ]
-                  ]
-                  min: flags/min_present ?
-                     if 1: f32
-                     default: void
-                  max: flags/max_present ?
-                     if 1: f32
-                     default: void
-               if brigadier:double:
+               if minecraft:angle: void
+               if minecraft:block_pos: void
+               if minecraft:block_predicate: void
+               if minecraft:block_state: void
+               if minecraft:bool: void
+               if minecraft:column_pos: void
+               if minecraft:component: void
+               if minecraft:dialog: void
+               if minecraft:dimension: void
+               if minecraft:double:
                   flags: [
                      "bitfield",
                      [
@@ -1479,64 +1548,6 @@
                   max: flags/max_present ?
                      if 1: f64
                      default: void
-               if brigadier:integer:
-                  flags: [
-                     "bitfield",
-                     [
-                        {
-                           "name": "unused",
-                           "size": 6,
-                           "signed": false
-                        },
-                        {
-                           "name": "max_present",
-                           "size": 1,
-                           "signed": false
-                        },
-                        {
-                           "name": "min_present",
-                           "size": 1,
-                           "signed": false
-                        }
-                     ]
-                  ]
-                  min: flags/min_present ?
-                     if 1: i32
-                     default: void
-                  max: flags/max_present ?
-                     if 1: i32
-                     default: void
-               if brigadier:long:
-                  flags: [
-                     "bitfield",
-                     [
-                        {
-                           "name": "unused",
-                           "size": 6,
-                           "signed": false
-                        },
-                        {
-                           "name": "max_present",
-                           "size": 1,
-                           "signed": false
-                        },
-                        {
-                           "name": "min_present",
-                           "size": 1,
-                           "signed": false
-                        }
-                     ]
-                  ]
-                  min: flags/min_present ?
-                     if 1: i64
-                     default: void
-                  max: flags/max_present ?
-                     if 1: i64
-                     default: void
-               if brigadier:string: varint =>
-                  0: SINGLE_WORD
-                  1: QUOTABLE_PHRASE
-                  2: GREEDY_PHRASE
                if minecraft:entity: [
                   "bitfield",
                   [
@@ -1557,64 +1568,176 @@
                      }
                   ]
                ]
+               if minecraft:entity_anchor: void
+               if minecraft:feature: void
+               if minecraft:float:
+                  flags: [
+                     "bitfield",
+                     [
+                        {
+                           "name": "unused",
+                           "size": 6,
+                           "signed": false
+                        },
+                        {
+                           "name": "max_present",
+                           "size": 1,
+                           "signed": false
+                        },
+                        {
+                           "name": "min_present",
+                           "size": 1,
+                           "signed": false
+                        }
+                     ]
+                  ]
+                  min: flags/min_present ?
+                     if 1: f32
+                     default: void
+                  max: flags/max_present ?
+                     if 1: f32
+                     default: void
+               if minecraft:float_range: void
+               if minecraft:function: void
                if minecraft:game_profile: void
-               if minecraft:block_pos: void
-               if minecraft:column_pos: void
-               if minecraft:vec3: void
-               if minecraft:vec2: void
-               if minecraft:block_state: void
-               if minecraft:block_predicate: void
-               if minecraft:item_stack: void
-               if minecraft:item_predicate: void
-               if minecraft:color: void
+               if minecraft:gamemode: void
+               if minecraft:greedy_string: void
+               if minecraft:heightmap: void
                if minecraft:hex_color: void
-               if minecraft:component: void
+               if minecraft:int_range: void
+               if minecraft:integer:
+                  flags: [
+                     "bitfield",
+                     [
+                        {
+                           "name": "unused",
+                           "size": 6,
+                           "signed": false
+                        },
+                        {
+                           "name": "max_present",
+                           "size": 1,
+                           "signed": false
+                        },
+                        {
+                           "name": "min_present",
+                           "size": 1,
+                           "signed": false
+                        }
+                     ]
+                  ]
+                  min: flags/min_present ?
+                     if 1: i32
+                     default: void
+                  max: flags/max_present ?
+                     if 1: i32
+                     default: void
+               if minecraft:item_predicate: void
+               if minecraft:item_slot: void
+               if minecraft:item_slots: void
+               if minecraft:item_stack: void
+               if minecraft:long:
+                  flags: [
+                     "bitfield",
+                     [
+                        {
+                           "name": "unused",
+                           "size": 6,
+                           "signed": false
+                        },
+                        {
+                           "name": "max_present",
+                           "size": 1,
+                           "signed": false
+                        },
+                        {
+                           "name": "min_present",
+                           "size": 1,
+                           "signed": false
+                        }
+                     ]
+                  ]
+                  min: flags/min_present ?
+                     if 1: i64
+                     default: void
+                  max: flags/max_present ?
+                     if 1: i64
+                     default: void
                if minecraft:message: void
-               if minecraft:nbt: void
+               if minecraft:nbt_compound_tag: void
                if minecraft:nbt_path: void
+               if minecraft:nbt_tag: void
                if minecraft:objective: void
                if minecraft:objective_criteria: void
                if minecraft:operation: void
                if minecraft:particle: void
-               if minecraft:angle: void
+               if minecraft:pattern:
+                  pattern: string
+                  errorMessage?: anonymousNbt
+               if minecraft:quoted_string: void
+               if minecraft:resource_location: void
                if minecraft:rotation: void
+               if minecraft:score_holder:
+                  allowMultiple: bool
                if minecraft:scoreboard_slot: void
-               if minecraft:score_holder: [
-                  "bitfield",
-                  [
-                     {
-                        "name": "unused",
-                        "size": 7,
-                        "signed": false
-                     },
-                     {
-                        "name": "allowMultiple",
-                        "size": 1,
-                        "signed": false
-                     }
-                  ]
-               ]
+               if minecraft:style: void
+               if minecraft:swing_animation: void
                if minecraft:swizzle: void
                if minecraft:team: void
-               if minecraft:item_slot: void
-               if minecraft:resource_location: void
-               if minecraft:function: void
-               if minecraft:entity_anchor: void
-               if minecraft:int_range: void
-               if minecraft:float_range: void
-               if minecraft:dimension: void
-               if minecraft:gamemode: void
-               if minecraft:time:
-                  min: i32
-               if minecraft:resource_or_tag or minecraft:resource_or_tag_key or minecraft:resource or minecraft:resource_key or minecraft:resource_selector:
-                  registry: string
+               if minecraft:team_color: void
                if minecraft:template_mirror: void
                if minecraft:template_rotation: void
-               if minecraft:heightmap: void
-               if minecraft:dialog: void
+               if minecraft:time:
+                  flags: [
+                     "bitfield",
+                     [
+                        {
+                           "name": "unused",
+                           "size": 6,
+                           "signed": false
+                        },
+                        {
+                           "name": "max_present",
+                           "size": 1,
+                           "signed": false
+                        },
+                        {
+                           "name": "min_present",
+                           "size": 1,
+                           "signed": false
+                        }
+                     ]
+                  ]
+                  min: flags/min_present ?
+                     if 1: i32
+                     default: void
+                  max: flags/max_present ?
+                     if 1: i32
+                     default: void
                if minecraft:uuid: void
+               if minecraft:vec2:
+                  centerCorrect: bool
+               if minecraft:vec3:
+                  centerCorrect: bool
+               if minecraft:word: void
+               # the registry key (identifier) of the resource registry
+               if minecraft:resource or minecraft:resource_or_tag or minecraft:resource_selector:
+                  registry: string
+               # LootContextParamSets: a context_key_set registry id
+               if minecraft:context_float_provider or minecraft:context_int_provider or minecraft:loot_modifier or minecraft:loot_predicate or minecraft:loot_table or minecraft:slot_source:
+                  contextKeySet: varint
+            # 26.4: SerializableSuggestionTypes (command_suggestion_type registry id, then its data)
             suggestionType: ../flags/has_custom_suggestions ?
-               if 1: string
+               if 1:
+                  type: varint =>
+                  - minecraft:ask_server
+                  - minecraft:available_sounds
+                  - minecraft:summonable_entities
+                  - minecraft:post_effects
+                  - minecraft:literal
+                  values: type ?
+                     if minecraft:literal: string[]varint
+                     default: void
                default: void
    # # Shared Packets
    # These are packets that are shared between multiple states.
@@ -1645,6 +1768,10 @@
    packet_common_transfer:
       host: string
       port: varint
+      # 26.4: string -> string map passed on to the target server
+      properties: []varint
+         key: string
+         value: string
    # MC: ServerboundCookieResponsePacket
    packet_common_cookie_response:
       key: string
@@ -1753,21 +1880,12 @@
    # MC: ClientboundLoginDisconnectPacket
    packet_disconnect:
       reason: string
-   # MC: ClientboundHelloPacket
+   # MC: ClientboundKeyPacket (26.4: X25519 key exchange replaced the RSA hello)
    packet_encryption_begin:
+      salt: i64
       serverId: string
-      publicKey: [
-         "buffer",
-         {
-            "countType": "varint"
-         }
-      ]
-      verifyToken: [
-         "buffer",
-         {
-            "countType": "varint"
-         }
-      ]
+      # X.509-encoded X25519 public key
+      publicKey: ByteArray
       shouldAuthenticate: bool
    # MC: ClientboundLoginFinishedPacket
    packet_success:
@@ -1778,7 +1896,9 @@
          value: string
          signature?: string
       sessionId: UUID
-   # MC: ClientboundLoginCompressionPacket
+      # ConnectionOptionsPacket flags (1 = encryption, 2 = compression) to switch on after login_acknowledged
+      options: i8
+   # MC: ClientboundSetupCompressionPacket (26.4: compression starts after login_acknowledged, see success.options)
    packet_compress:
       threshold: varint
    # MC: ClientboundCustomQueryPacket
@@ -1786,6 +1906,9 @@
       messageId: varint
       channel: string
       data: restBuffer
+   # MC: ClientboundApplyOptionsPacket: switch on the flagged options (1 = encryption) after answering options_applied
+   packet_apply_options:
+      options: i8
    ## (Cookie Request is Common) ##
    packet:
       name: varint =>
@@ -1795,6 +1918,7 @@
          - compress
          - login_plugin_request
          - cookie_request
+         - apply_options
       params: name ?
          if disconnect: packet_disconnect
          if encryption_begin: packet_encryption_begin
@@ -1802,31 +1926,26 @@
          if compress: packet_compress
          if login_plugin_request: packet_login_plugin_request
          if cookie_request: packet_common_cookie_request
+         if apply_options: packet_apply_options
 ^login.toServer.types:
    # MC: ServerboundHelloPacket
    packet_login_start:
       username: string
       playerUUID: UUID
-   # MC: ServerboundKeyPacket
+   # MC: ServerboundKeyPacket (26.4: the client's X25519 key and an HMAC-SHA256 integrity digest)
    packet_encryption_begin:
-      sharedSecret: [
-         "buffer",
-         {
-            "countType": "varint"
-         }
-      ]
-      verifyToken: [
-         "buffer",
-         {
-            "countType": "varint"
-         }
-      ]
+      # X.509-encoded X25519 public key
+      publicKey: ByteArray
+      signature: ["buffer", { "count": 32 }]
    # MC: ServerboundCustomQueryAnswerPacket
    packet_login_plugin_response:
       messageId: varint
       data?: restBuffer
    # MC: ServerboundLoginAcknowledgedPacket
    packet_login_acknowledged:
+      # Empty
+   # MC: ServerboundOptionsAppliedPacket
+   packet_options_applied:
       # Empty
    ## (Cookie Response is Common) ##
    packet:
@@ -1836,12 +1955,14 @@
          - login_plugin_response
          - login_acknowledged
          - cookie_response
+         - options_applied
       params: name ?
          if login_start: packet_login_start
          if encryption_begin: packet_encryption_begin
          if login_plugin_response: packet_login_plugin_response
          if login_acknowledged: packet_login_acknowledged
          if cookie_response: packet_common_cookie_response
+         if options_applied: packet_options_applied
 ^configuration.toClient.types:
    ## (Cookie Request is common)
    # MC: ClientboundCodeOfConductPacket
@@ -1886,6 +2007,13 @@
    # MC: ClientboundShowDialogConfigurationPacket
    packet_show_dialog:
       dialog: anonymousNbt
+   # MC: ClientboundApplyPostEffectsPacket
+   packet_post_effects:
+      postEffects: string[]varint
+   # MC: ClientboundCommandsPacket (26.4: also sent during configuration)
+   packet_declare_commands:
+      nodes: command_node[]varint
+      rootIndex: varint
    packet:
       name: varint =>
          - cookie_request
@@ -1898,6 +2026,7 @@
          - registry_data
          - remove_resource_pack
          - add_resource_pack
+         - post_effects
          - store_cookie
          - transfer
          - feature_flags
@@ -1908,6 +2037,7 @@
          - clear_dialog
          - show_dialog
          - code_of_conduct
+         - declare_commands
       params: name ?
          if cookie_request: packet_common_cookie_request
          if custom_payload: packet_custom_payload
@@ -1919,6 +2049,7 @@
          if registry_data: packet_registry_data
          if remove_resource_pack: packet_common_remove_resource_pack
          if add_resource_pack: packet_common_add_resource_pack
+         if post_effects: packet_post_effects
          if store_cookie: packet_common_store_cookie
          if transfer: packet_common_transfer
          if feature_flags: packet_feature_flags
@@ -1929,6 +2060,7 @@
          if clear_dialog: packet_common_clear_dialog
          if show_dialog: packet_show_dialog
          if code_of_conduct: packet_code_of_conduct
+         if declare_commands: packet_declare_commands
 ^configuration.toServer.types:
    ## (Settings is Common) ##
    ## (Cookie Response is Common) ##
@@ -1998,7 +2130,7 @@
             component: SlotComponentType
          if item: varint
          if item_stack: ItemStackTemplate
-         if tag: string
+         if tag: IDSet
          if dyed_slot_demo:
             dye: SlotDisplay
             target: SlotDisplay
@@ -2049,14 +2181,13 @@
    SpawnInfo:
       dimension: varint
       name: string
-      hashedSeed: i64
+      # 26.4: hashedSeed and isDebug are gone
       gamemode: i8 =>
          - survival
          - creative
          - adventure
          - spectator
       previousGamemode: u8
-      isDebug: bool
       isFlat: bool
       death?: GlobalPos
       portalCooldown: varint
@@ -2075,6 +2206,10 @@
       yaw: i8
       headPitch: i8
       objectData: varint
+   # MC: ClientboundAddEntityMotionPacket (26.4): an impulse added to the entity's velocity
+   packet_add_entity_motion:
+      entityId: varint
+      impulse: lpVec3
    # MC: ClientboundAnimatePacket
    packet_animation:
       entityId: varint
@@ -2269,14 +2404,24 @@
    # MC: ClientboundEntityPositionSyncPacket
    packet_sync_entity_position:
       entityId: varint
-      x: f64
-      y: f64
-      z: f64
-      dx: f64
-      dy: f64
-      dz: f64
+      positionType: varint =>
+         - linear
+         - stepped
+      _: positionType ?
+         if linear:
+            x: f64
+            y: f64
+            z: f64
+         if stepped:
+            steps: []varint
+               x: f64
+               y: f64
+               z: f64
+               tickOffset: varint
+            startImmediately: bool
       yaw: f32
       pitch: f32
+      headYaw: f32
       onGround: bool
    ExplosionParticleInfo:
       particle: Particle
@@ -2290,10 +2435,13 @@
       center: vec3f64
       radius: f32
       blockCount: i32
-      playerKnockback?: vec3f64
-      explosionParticle: Particle
-      sound: ItemSoundHolder
+      # 26.4: the player knockback moved to add_entity_motion; particle and sound became optional, playSound went
+      explosionParticle?: Particle
+      sound?: ItemSoundHolder
       blockParticles: ExplosionParticleEntry[]varint
+   packet_add_transient_block:
+      location: position
+      type: varint
    # MC: ClientboundForgetLevelChunkPacket
    packet_unload_chunk:
       chunkZ: i32
@@ -2360,10 +2508,10 @@
          data: i64[]varint
       chunkData: ByteArray
       blockEntities: chunkBlockEntity[]varint
-      skyLightMask: i64[]varint
-      blockLightMask: i64[]varint
-      emptySkyLightMask: i64[]varint
-      emptyBlockLightMask: i64[]varint
+      skyLightMask: ByteArray
+      blockLightMask: ByteArray
+      emptySkyLightMask: ByteArray
+      emptyBlockLightMask: ByteArray
       skyLight: []varint
          _: u8[]varint
       blockLight: []varint
@@ -2376,6 +2524,7 @@
       global: bool
    # MC: ClientboundLevelParticlesPacket
    packet_world_particles:
+      particle: Particle
       longDistance: bool
       alwaysShow: bool
       x: f64
@@ -2384,17 +2533,22 @@
       offsetX: f32
       offsetY: f32
       offsetZ: f32
-      velocityOffset: f32
-      amount: i32
-      particle: Particle
+      xMaxSpeed: f32
+      yMaxSpeed: f32
+      zMaxSpeed: f32
+      amount: varint
+      randomizationType: varint =>
+         - default
+         - alternative
+         - alternative_with_speed
    # MC: ClientboundLightUpdatePacket
    packet_update_light:
       chunkX: varint
       chunkZ: varint
-      skyLightMask: i64[]varint
-      blockLightMask: i64[]varint
-      emptySkyLightMask: i64[]varint
-      emptyBlockLightMask: i64[]varint
+      skyLightMask: ByteArray
+      blockLightMask: ByteArray
+      emptySkyLightMask: ByteArray
+      emptyBlockLightMask: ByteArray
       skyLight: []varint
          _: u8[]varint
       blockLight: []varint
@@ -2473,19 +2627,13 @@
    # MC: ClientboundMoveEntityPacket.Pos
    packet_rel_entity_move:
       entityId: varint
-      dX: i16
-      dY: i16
-      dZ: i16
-      onGround: bool
+      move: entityDeltaV2
    # MC: ClientboundMoveEntityPacket.PosRot
    packet_entity_move_look:
       entityId: varint
-      dX: i16
-      dY: i16
-      dZ: i16
+      move: entityDeltaV2
       yaw: i8
       pitch: i8
-      onGround: bool
    # MC: ClientboundMoveMinecartPacket
    packet_move_minecart: # 1.21.3
       entityId: varint
@@ -2510,7 +2658,9 @@
       pitch: f32
    # MC: ClientboundOpenBookPacket
    packet_open_book:
-      hand: varint
+      hand: varint =>
+         - main_hand
+         - off_hand
    # MC: ClientboundOpenScreenPacket
    packet_open_window:
       windowId: varint
@@ -2705,6 +2855,8 @@
       entity_name: string
       objective_name?: string
    ## (remove_resource_pack is common)
+   packet_post_effects:
+      postEffects: string[]varint
    # MC: ClientboundRespawnPacket
    packet_respawn:
       worldState: SpawnInfo
@@ -2866,6 +3018,7 @@
          - leave
       _: mode ?
          if add or change:
+            # 26.2+: reordered, and the color (formatting) became optional (absent = reset); same as the 26.2 file
             name: anonymousNbt
             prefix: anonymousNbt
             suffix: anonymousNbt
@@ -2880,9 +3033,9 @@
                - push_other_teams
                - push_own_team
             formatting?: varint
-            flags: ["bitflags", { 
-               "type": "u8", 
-               "flags": ["friendly_fire", "see_friendly_invisible"] 
+            flags: ["bitflags", {
+               "type": "u8",
+               "flags": ["friendly_fire", "see_friendly_invisible"]
             }]
          default: void
       players: mode ?
@@ -2954,6 +3107,11 @@
          if 3: string
          default: void
    ## (Store Cookie is Common)
+   packet_swing_animation:
+      entityId: varint
+      hand: varint
+      animationType: varint
+      duration: varint
    # MC: ClientboundSystemChatPacket
    packet_system_chat:
       content: anonymousNbt
@@ -3017,11 +3175,11 @@
                backgroundTexture: flags/has_background_texture ?
                   if 1: string
                   default: void
-               xCord: f32
-               yCord: f32
             requirements: []varint
                _: string[]varint
             sendsTelemtryData: bool
+         x: f32
+         y: f32
       identifiers: string[]varint
       progressMapping: []varint
          key: string
@@ -3034,37 +3192,46 @@
       entityId: varint
       properties: []varint
          key: varint =>
-            - generic.armor
-            - generic.armor_toughness
-            - generic.attack_damage
-            - generic.attack_knockback
-            - generic.attack_speed
-            - player.block_break_speed
-            - player.block_interaction_range
-            - burning_time
-            - camera_distance
-            - explosion_knockback_resistance
-            - player.entity_interaction_range
-            - generic.fall_damage_multiplier
-            - generic.flying_speed
-            - generic.follow_range
-            - generic.gravity
-            - generic.jump_strength
-            - generic.knockback_resistance
-            - generic.luck
-            - generic.max_absorption
-            - generic.max_health
-            - generic.movement_speed
-            - generic.safe_fall_distance
-            - generic.scale
-            - zombie.spawn_reinforcements
-            - generic.step_height
-            - submerged_mining_speed
-            - sweeping_damage_ratio
-            - tempt_range
-            - water_movement_efficiency
-            - waypoint_transmit_range
-            - waypoint_receive_range
+            - minecraft:air_drag_modifier
+            - minecraft:armor
+            - minecraft:armor_toughness
+            - minecraft:attack_damage
+            - minecraft:attack_knockback
+            - minecraft:attack_speed
+            - minecraft:below_name_distance
+            - minecraft:block_break_speed
+            - minecraft:block_interaction_range
+            - minecraft:bounciness
+            - minecraft:burning_time
+            - minecraft:camera_distance
+            - minecraft:explosion_knockback_resistance
+            - minecraft:entity_interaction_range
+            - minecraft:fall_damage_multiplier
+            - minecraft:flying_speed
+            - minecraft:follow_range
+            - minecraft:friction_modifier
+            - minecraft:gravity
+            - minecraft:jump_strength
+            - minecraft:knockback_resistance
+            - minecraft:luck
+            - minecraft:max_absorption
+            - minecraft:max_health
+            - minecraft:mining_efficiency
+            - minecraft:movement_efficiency
+            - minecraft:movement_speed
+            - minecraft:name_tag_distance
+            - minecraft:oxygen_bonus
+            - minecraft:safe_fall_distance
+            - minecraft:scale
+            - minecraft:sneaking_speed
+            - minecraft:spawn_reinforcements
+            - minecraft:step_height
+            - minecraft:submerged_mining_speed
+            - minecraft:sweeping_damage_ratio
+            - minecraft:tempt_range
+            - minecraft:water_movement_efficiency
+            - minecraft:waypoint_transmit_range
+            - minecraft:waypoint_receive_range
          value: f64
          modifiers: []varint
             uuid: string
@@ -3142,6 +3309,7 @@
       name: varint =>
       - bundle_delimiter
       - spawn_entity
+      - add_entity_motion
       - animation
       - statistics
       - acknowledge_player_digging
@@ -3177,6 +3345,7 @@
       - entity_status
       - sync_entity_position
       - explosion
+      - add_transient_block
       - unload_chunk
       - game_state_change
       - game_rule_values
@@ -3222,6 +3391,7 @@
       - reset_score
       - remove_resource_pack
       - add_resource_pack
+      - post_effects
       - respawn
       - entity_head_rotation
       - multi_block_change
@@ -3261,6 +3431,7 @@
       - start_configuration
       - stop_sound
       - store_cookie
+      - swing_animation
       - system_chat
       - playerlist_header
       - nbt_query_response
@@ -3284,6 +3455,7 @@
       params: name ?
          if bundle_delimiter: void
          if spawn_entity: packet_spawn_entity
+         if add_entity_motion: packet_add_entity_motion
          if animation: packet_animation
          if statistics: packet_statistics
          if acknowledge_player_digging: packet_acknowledge_player_digging
@@ -3319,6 +3491,7 @@
          if entity_status: packet_entity_status
          if sync_entity_position: packet_sync_entity_position
          if explosion: packet_explosion
+         if add_transient_block: packet_add_transient_block
          if unload_chunk: packet_unload_chunk
          if game_state_change: packet_game_state_change
          if game_rule_values: packet_game_rule_values
@@ -3364,6 +3537,7 @@
          if reset_score: packet_reset_score
          if remove_resource_pack: packet_common_remove_resource_pack
          if add_resource_pack: packet_common_add_resource_pack
+         if post_effects: packet_post_effects
          if respawn: packet_respawn
          if entity_head_rotation: packet_entity_head_rotation
          if multi_block_change: packet_multi_block_change
@@ -3403,6 +3577,7 @@
          if start_configuration: packet_start_configuration
          if stop_sound: packet_stop_sound
          if store_cookie: packet_common_store_cookie
+         if swing_animation: packet_swing_animation
          if system_chat: packet_system_chat
          if playerlist_header: packet_playerlist_header
          if nbt_query_response: packet_nbt_query_response
@@ -3427,9 +3602,15 @@
    # MC: ServerboundAcceptTeleportationPacket
    packet_teleport_confirm:
       teleportId: varint
+      x: f64
+      y: f64
+      z: f64
+      yRot: f32
+      xRot: f32
    # MC: ServerboundAttackPacket
    packet_attack:
       entityId: varint
+   packet_punch: void
    # MC: ServerboundBlockEntityTagQueryPacket
    packet_query_block_nbt:
       transactionId: varint
@@ -3650,13 +3831,13 @@
    packet_entity_action:
       entityId: varint
       actionId: varint =>
-         - leave_bed
+         - stop_sleeping
          - start_sprinting
          - stop_sprinting
-         - start_horse_jump
-         - stop_horse_jump
-         - open_vehicle_inventory
-         - start_elytra_flying
+         - start_riding_jump
+         - stop_riding_jump
+         - open_inventory
+         - start_fall_flying
       jumpBoost: varint
    # MC: ServerboundPlayerInputPacket
    # previously: packet_steer_vehicle
@@ -3762,18 +3943,16 @@
    # MC: ServerboundSignUpdatePacket
    packet_update_sign:
       location: position
-      isFrontText: bool
       text1: string
       text2: string
       text3: string
       text4: string
+      # 26.3 moved isFrontText after the lines (the vanilla server stores a leading bool as line 1 and reads the
+      # last line's length as the side)
+      isFrontText: bool
    # MC: ServerboundSpectatorActionPacket
-   # entityId uses vanilla's OPTIONAL_VAR_INT sentinel encoding: raw varint, 0 = absent, n = entity id (n - 1).
    packet_spectator_action:
-      entityId: optvarint
-   # MC: ServerboundSwingPacket
-   packet_arm_animation:
-      hand: varint
+      entityId?: varint
    # MC: ServerboundTeleportToEntityPacket
    packet_spectate:
       target: UUID
@@ -3790,7 +3969,9 @@
          errorMessage?: anonymousNbt
    # MC: ServerboundUseItemOnPacket
    packet_block_place:
-      hand: varint
+      hand: varint =>
+         - main_hand
+         - off_hand
       location: position
       direction: varint
       cursorX: f32
@@ -3801,7 +3982,9 @@
       sequence: varint
    # MC: ServerboundUseItemPacket
    packet_use_item:
-      hand: varint
+      hand: varint =>
+         - main_hand
+         - off_hand
       sequence: varint
       rotation: vec2f
 
@@ -3854,6 +4037,7 @@
       - player_input
       - player_loaded
       - pong
+      - punch
       - recipe_book
       - displayed_recipe
       - name_item
@@ -3871,7 +4055,6 @@
       - set_test_block
       - update_sign
       - spectator_action
-      - arm_animation
       - spectate
       - test_instance_block_action
       - block_place
@@ -3924,6 +4107,7 @@
          if player_input: packet_player_input
          if player_loaded: packet_player_loaded
          if pong: packet_pong
+         if punch: packet_punch
          if recipe_book: packet_recipe_book
          if displayed_recipe: packet_displayed_recipe
          if name_item: packet_name_item
@@ -3941,7 +4125,6 @@
          if set_test_block: packet_set_test_block
          if update_sign: packet_update_sign
          if spectator_action: packet_spectator_action
-         if arm_animation: packet_arm_animation
          if spectate: packet_spectate
          if test_instance_block_action: packet_test_instance_block_action
          if block_place: packet_block_place
