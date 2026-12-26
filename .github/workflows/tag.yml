@@ -25,7 +25,7 @@ jobs:
         body: ${{ steps.regex-match.outputs.group1 }}
         draft: false
         prerelease: false
-    - uses: peter-evans/repository-dispatch@v1
+    - uses: peter-evans/repository-dispatch@v4
       if: ${{ steps.regex-match.outputs.match != '' }}
       with:
         token: ${{ secrets.PAT_PASSWORD }}
