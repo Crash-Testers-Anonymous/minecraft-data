@@ -6,7 +6,7 @@ on:
 jobs:
   build:
     # leveldb-zlib has no prebuilt binary for Node 24 and compiles leveldb-mcpe, which CMake 4 (ubuntu-26.04) refuses
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 14
 
     steps:
